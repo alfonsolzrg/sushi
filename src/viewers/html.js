@@ -116,7 +116,9 @@ export const Klass = _isAvailable() ? class HTMLRenderer extends Gtk.Box {
     async _tryLaunchUri(uri) {
         const parent = this.get_root();
         const isFile = GLib.Uri.parse_scheme(uri).toLowerCase() === 'file';
-        if (isFile) {
+        if (uri === 'about:blank') {
+            // ignore
+        } else if (isFile) {
             const file = Gio.File.new_for_uri(uri);
             await Gtk.FileLauncher.new(file).launch(parent, this.getCancellable());
         } else {
