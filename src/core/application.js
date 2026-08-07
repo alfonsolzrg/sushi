@@ -61,6 +61,57 @@ export class Application extends Adw.Application {
         GObject.registerClass(this);
     }
 
+    constructor(constructProperties = {}) {
+        super(constructProperties);
+
+        this.#setupActions();
+    }
+
+    #emitNavigateToEvent() {
+        const param = new GLib.Variant('(s)', [this._mainWindow.file.get_uri()]);
+        this._mainWindow.close();
+        this._skeleton2.impl.emit_signal('NavigateTo', param);
+    }
+
+    async #emitRenameEvent() {
+        const param = new GLib.Variant('(s)', [this._mainWindow.file.get_uri()]);
+        this._mainWindow.close();
+        /* The compositor disregards nautilus' rename popover for some time after
+         * sushi is closed. Use an artificial delay to work around that. */
+        await new Promise(r => setTimeout(r, 200));
+        this._skeleton2.impl.emit_signal('Rename', param);
+    }
+
+    #emitTrashEvent() {
+        const param = new GLib.Variant('(s)', [this._mainWindow.file.get_uri()]);
+        this._mainWindow.close();
+        this._skeleton2.impl.emit_signal('Trash', param);
+    }
+
+    #setupActions() {
+        const addAction = (name, accels, callback) => {
+            const action = new Gio.SimpleAction({name});
+            action.connect_object('activate', callback, this, GObject.ConnectFlags.DEFAULT);
+            if (accels)
+                this.set_accels_for_action(`app.${name}`, accels);
+            this.add_action(action);
+        };
+        const directionCallback = direction => {
+            return () => this.emitSelectionEvent(direction);
+        };
+
+        addAction('quit', ['q', 'Escape', 'space'], () => this.close());
+
+        addAction('navigate', [], () => this.#emitNavigateToEvent());
+        addAction('rename', ['F2'], () => this.#emitRenameEvent());
+        addAction('trash', ['Delete'], () => this.#emitTrashEvent());
+
+        addAction('select-left', ['Left'], directionCallback(Gtk.DirectionType.LEFT));
+        addAction('select-right', ['Right'], directionCallback(Gtk.DirectionType.RIGHT));
+        addAction('select-up', ['Up'], directionCallback(Gtk.DirectionType.UP));
+        addAction('select-down', ['Down'], directionCallback(Gtk.DirectionType.DOWN));
+    }
+
     vfunc_dbus_register(connection, path) {
         const actualPath = `/org/gnome/${pkg.name.split('.').at(-1)}`;
 
@@ -79,35 +130,11 @@ export class Application extends Adw.Application {
     vfunc_activate() {
     }
 
-    _getActions() {
-        if (!this._actions) {
-            this._actions = [];
-            const addAction = (name, accels, callback) => {
-                const action = new Gio.SimpleAction({name});
-                action.connect_object('activate', callback, this, GObject.ConnectFlags.DEFAULT);
-                this.set_accels_for_action(`win.${name}`, accels);
-                this._actions.push(action);
-            };
-            const directionCallback = direction => {
-                return () => this.emitSelectionEvent(direction);
-            };
-            addAction('quit', ['q', 'Escape', 'space'], () => this.close());
-            addAction('fullscreen', ['f', 'F11'], () => this._mainWindow.toggleFullscreen());
-
-            addAction('select-left', ['Left'], directionCallback(Gtk.DirectionType.LEFT));
-            addAction('select-right', ['Right'], directionCallback(Gtk.DirectionType.RIGHT));
-            addAction('select-up', ['Up'], directionCallback(Gtk.DirectionType.UP));
-            addAction('select-down', ['Down'], directionCallback(Gtk.DirectionType.DOWN));
-        }
-
-        return this._actions;
-    }
-
     _ensureMainWindow() {
         if (this._mainWindow)
             return;
 
-        this._mainWindow = new MainWindow(this, this._getActions());
+        this._mainWindow = new MainWindow(this);
         if (pkg.name.endsWith('Devel'))
             this._mainWindow.get_style_context().add_class('devel');
 
@@ -122,15 +149,8 @@ export class Application extends Adw.Application {
         });
     }
 
-    _teardownMainWindow() {
-        this._mainWindow.close();
-        this._mainWindow = null;
-        this._windowHandle = null;
-    }
-
     close() {
-        if (this._mainWindow)
-            this._teardownMainWindow();
+        this._mainWindow?.close();
     }
 
     emitSelectionEvent(direction) {
@@ -151,7 +171,7 @@ export class Application extends Adw.Application {
         const file = Gio.file_new_for_uri(uri);
         if (this._mainWindow?.file?.equal(file)) {
             if (closeIfAlreadyShown)
-                this._teardownMainWindow();
+                this._mainWindow.close();
             // otherwise correct file is already shown
         } else {
             this._ensureMainWindow(activationToken);

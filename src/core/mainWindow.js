@@ -33,7 +33,7 @@ export class MainWindow extends Adw.ApplicationWindow {
         }, this);
     }
 
-    constructor(application, actions) {
+    constructor(application) {
         const min_width = 340;
         const min_height = 294;
 
@@ -43,13 +43,14 @@ export class MainWindow extends Adw.ApplicationWindow {
             width_request: min_width,
         });
 
-        actions.map(action => this.add_action(action));
+        this.#setupActions();
 
         this._renderer = null;
         this._loadingRenderer = null;
         this._spinnerDelayId = 0;
         this._fileQueryCancellable = null;
         this.file = null;
+        this._fileIsFolder = false;
 
         this._animating = 0;
         this._skip_next_size_adjustment = false;
@@ -70,6 +71,16 @@ export class MainWindow extends Adw.ApplicationWindow {
         stopRenderer(this._renderer);
 
         return super.vfunc_close_request();
+    }
+
+    #setupActions() {
+        const addAction = (name, callback) => {
+            const action = new Gio.SimpleAction({name});
+            action.connect_object('activate', callback, this, GObject.ConnectFlags.DEFAULT);
+            this.add_action(action);
+        };
+        addAction('fullscreen', () => this.#toggleFullscreen());
+        addAction('open-file', () => this.#openFile());
     }
 
     _getDecorationLayout() {
@@ -280,6 +291,7 @@ export class MainWindow extends Adw.ApplicationWindow {
             ? new (MimeHandler.getKlass(content_type))(this.file, fileInfo)
             : new FallbackRenderer(this.file, fileInfo);
         this._embedRenderer(renderer, fileInfo);
+        this._fileIsFolder = fileInfo.get_file_type() === Gio.FileType.DIRECTORY;
 
         renderer.connect_object(
             'error',
@@ -288,11 +300,21 @@ export class MainWindow extends Adw.ApplicationWindow {
         );
     }
 
-    _onFileOpenClicked() {
+    #openFile() {
+        if (this._fileIsFolder) {
+            this.get_application().activate_action('navigate', null);
+            return;
+        }
+
         const fileLauncher = new Gtk.FileLauncher({file: this.file});
         fileLauncher.launch(null, null, (obj, result) => {
-            obj.launch_finish(result);
-            this.close();
+            try {
+                obj.launch_finish(result);
+                this.close();
+            } catch (error) {
+                if (error === Gtk.DialogError.FAILED)
+                    console.warn(error);
+            }
         });
     }
 
@@ -304,7 +326,7 @@ export class MainWindow extends Adw.ApplicationWindow {
         this._createRenderer();
     }
 
-    toggleFullscreen() {
+    #toggleFullscreen() {
         const fullscreened = this.is_fullscreen();
         if (!fullscreened) {
             this.fullscreen();
