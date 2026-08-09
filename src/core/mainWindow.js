@@ -27,6 +27,7 @@ const WINDOW_MAX_PERCENT_H = 0.5;
 const WINDOW_MAX_PERCENT_W = 0.5;
 const MIN_WIDTH = 340;
 const MIN_HEIGHT = 294;
+const ACCEPTABLE_USER_ACTION_DELAY_IN_MS = 200;
 
 export class MainWindow extends Adw.ApplicationWindow {
     static {
@@ -35,6 +36,7 @@ export class MainWindow extends Adw.ApplicationWindow {
             InternalChildren: [
                 'toolbar_view', 'titlebar', 'fullscreen_button', 'mainStack', 'spinner',
             ],
+            Signals: {'ready': {param_types: []}},
             Properties: {
                 file: GObject.ParamSpec.object(
                     'file',
@@ -98,6 +100,34 @@ export class MainWindow extends Adw.ApplicationWindow {
     set file(newFile) {
         this._file = newFile;
         this._createRenderer();
+    }
+
+    presentWhenReady() {
+        let timeoutId = 0;
+        let readyHandlerId = 0;
+        let closeRequestHandlerId = 0;
+        const cleanup = () => {
+            if (timeoutId) {
+                GLib.source_remove(timeoutId);
+                timeoutId = 0;
+            }
+            if (readyHandlerId) {
+                this.disconnect(readyHandlerId);
+                readyHandlerId = 0;
+            }
+            if (closeRequestHandlerId) {
+                this.disconnect(closeRequestHandlerId);
+                closeRequestHandlerId = 0;
+            }
+        };
+        const present = () => {
+            cleanup();
+            this.present();
+            return GLib.SOURCE_REMOVE;
+        };
+        timeoutId = GLib.timeout_add(GLib.G_PRIORITY_HIGH, ACCEPTABLE_USER_ACTION_DELAY_IN_MS, present);
+        readyHandlerId = this.connect('ready', present);
+        closeRequestHandlerId = this.connect('close-request', cleanup);
     }
 
     #unsetErrorHandleId() {
@@ -267,7 +297,7 @@ export class MainWindow extends Adw.ApplicationWindow {
             return;
         this._spinnerDelayId = GLib.timeout_add(
             GLib.PRIORITY_DEFAULT_IDLE,
-            200,
+            ACCEPTABLE_USER_ACTION_DELAY_IN_MS,
             () => {
                 this.#setDisplayedWidget(this._spinner);
                 this._spinnerDelayId = 0;
@@ -299,6 +329,7 @@ export class MainWindow extends Adw.ApplicationWindow {
         this._resizeWindow();
         this.queue_resize();
         this._toolbar_view.set_top_bar_style(this.#renderer.topBarStyle);
+        this.emit('ready');
     }
 
     #cleanupRenderer() {

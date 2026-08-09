@@ -177,8 +177,19 @@ export class Application extends Adw.Application {
             this._ensureMainWindow();
             this._mainWindow.set_startup_id(activationToken);
             this.updateParentHandle(windowHandle);
+            this.#presentMainWindow(file);
+        }
+    }
+
+    /** @param {Gio.File} file */
+    #presentMainWindow(file) {
+        if (!this._mainWindow.visible) {
+            // Window is shown for the first time
+            this._mainWindow.presentWhenReady();
             this._mainWindow.file = file;
+        } else {
             this._mainWindow.present();
+            this._mainWindow.file = file;
         }
     }
 }
