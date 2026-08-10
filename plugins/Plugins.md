@@ -8,6 +8,7 @@ Plugins will automatically be used the next time sushi is started.
 See the `example.js` file for a basic plugin skeleton.
 You can also look at other renderers under `src/viewers/`, e.g. `image.js` implements delayed loading and a custom size.
 
+### Renderers
 Sushi picks an appropriate previewer based on the previewed file's content type.
 Each previewer derives from the [`Renderer`](../src/core/renderer.js) interface, allowing to use the same API with all of them.
 Noteworthy functions of `Renderer` are:
@@ -27,9 +28,22 @@ A common issue is with signal handlers, so it's recommended to either use
 [`GObject.Object.connect_object`](https://gjs-docs.gnome.org/gjs/overrides.md#gobject-object-connect_object)
 or store the signal handler ID and disconnect them in `cleanup()`.
 
+### UI Files
+Renderers can use UI files, as shown in `example-with-ui-file.js` and its UI file `example-with-ui-file.ui`.
+The UI file was generated from the [Blueprint](https://gitlab.gnome.org/GNOME/blueprint-compiler) `example-with-ui-file.blp` with
+
+> `blueprint-compiler compile plugins/example-with-ui-file.blp > plugins/example-with-ui-file.ui`
+
+### Actions and Shortcuts
+The plugin API provides `setupActions`, with which a renderer can conveniently define actions.
+For such actions a shortcut can easily be added by adding a shortcut handler to the widget.
+The UI file of `example-with-ui-file` shows an example for this.
+
+### API Stability
 Sushi's modules are considered an implementation detail and may change at any time.
 Use the plugin API module at `resource://org/gnome/NautilusPreviewer/plugin-api-1.js`.
 It provides a stable interface for your plugins.
+Breaking changes will result in a new API version, indicated by a respective suffix change.
 
 ## Note On Compatibility
 In version 51 the plugin directory was changed, as previous plugins become incompatible with the port to GTK4.
