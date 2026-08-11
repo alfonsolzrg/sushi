@@ -45,6 +45,10 @@ export class MainWindow extends Adw.ApplicationWindow {
         }, this);
     }
 
+    #renderer = null;
+    #errorHandleId = 0;
+    #readyHandleId = 0;
+
     constructor(application) {
         const min_width = 340;
         const min_height = 294;
@@ -60,8 +64,6 @@ export class MainWindow extends Adw.ApplicationWindow {
             ['open-file', () => this.#openFile()],
         ]);
 
-        this._renderer = null;
-        this._loadingRenderer = null;
         this._spinnerDelayId = 0;
         this._fileQueryCancellable = null;
         this._file = null;
@@ -82,8 +84,8 @@ export class MainWindow extends Adw.ApplicationWindow {
     }
 
     vfunc_close_request() {
-        stopRenderer(this._loadingRenderer);
-        stopRenderer(this._renderer);
+        this.#cleanupRenderer();
+        this.#stopDelayedSpinner();
 
         return super.vfunc_close_request();
     }
@@ -95,6 +97,30 @@ export class MainWindow extends Adw.ApplicationWindow {
     set file(newFile) {
         this._file = newFile;
         this._createRenderer();
+    }
+
+    #unsetErrorHandleId() {
+        if (this.#errorHandleId !== 0) {
+            this.#renderer.disconnect(this.#errorHandleId);
+            this.#errorHandleId = 0;
+        }
+    }
+
+    #unsetReadyHandleId() {
+        if (this.#readyHandleId !== 0) {
+            this.#renderer.disconnect(this.#readyHandleId);
+            this.#readyHandleId = 0;
+        }
+    }
+
+    #setupErrorHandling(fileInfo) {
+        if (!(this.#renderer instanceof ErrorRenderer)) {
+            this.#errorHandleId = this.#renderer.connect_object(
+                'error',
+                (renderer, err) => this._reportError(err, fileInfo, renderer),
+                this, GObject.ConnectFlags.DEFAULT
+            );
+        }
     }
 
     _getDecorationLayout() {
@@ -114,13 +140,14 @@ export class MainWindow extends Adw.ApplicationWindow {
      *  @param {Gio.FileInfo|undefined} fileInfo
      *  @param {import('./renderer.js').Renderer|undefined} renderer */
     _reportError(error, fileInfo, renderer) {
+        this.#unsetErrorHandleId();
         if (isCancelledError(error))
             return;
         if (renderer && isRendererStopped(renderer)) {
             console.warn('error from stopped renderer', error);
             return;
         }
-        this._embedRenderer(new ErrorRenderer(error), fileInfo);
+        this.#loadRenderer(new ErrorRenderer(error), fileInfo);
     }
 
     /** @returns {[number, number]} */
@@ -141,11 +168,11 @@ export class MainWindow extends Adw.ApplicationWindow {
     }
 
     _resizeWindow() {
-        if (!this._renderer || this._scaled_by_user)
+        if (this._scaled_by_user)
             return;
 
         const maxSize = this._getMaxSize();
-        const contentSize = getRendererSize(this._renderer, maxSize);
+        const contentSize = getRendererSize(this.#renderer, maxSize);
         const naturalTitlebarSize = this._titlebar.get_preferred_size()[1];
         const width = Math.min(contentSize[0], maxSize[0]);
         const height = Math.min(contentSize[1] + naturalTitlebarSize.height, maxSize[1]);
@@ -243,22 +270,21 @@ export class MainWindow extends Adw.ApplicationWindow {
         );
     }
 
-    _stopDelayedSpinner() {
+    #stopDelayedSpinner() {
         if (this._spinnerDelayId) {
             GLib.Source.remove(this._spinnerDelayId);
             this._spinnerDelayId = 0;
         }
     }
 
-    _setRenderer() {
-        this._stopDelayedSpinner();
-        this._renderer = this._loadingRenderer;
-        this._loadingRenderer = null;
+    #embedRenderer() {
+        this.#unsetReadyHandleId();
+        this.#stopDelayedSpinner();
 
-        const toolbar = getRendererToolbar(this._renderer);
-        let stackWidget = this._renderer;
+        const toolbar = getRendererToolbar(this.#renderer);
+        let stackWidget = this.#renderer;
         if (toolbar)
-            stackWidget = new OverlayWrapper(this._renderer, toolbar, this._hoverManager);
+            stackWidget = new OverlayWrapper(this.#renderer, toolbar, this._hoverManager);
         else
             this._hoverManager.setRevealer(null);
         this._mainStack.add_child(stackWidget);
@@ -266,31 +292,34 @@ export class MainWindow extends Adw.ApplicationWindow {
 
         this._resizeWindow();
         this.queue_resize();
-        this._toolbar_view.set_top_bar_style(this._renderer.topBarStyle);
+        this._toolbar_view.set_top_bar_style(this.#renderer.topBarStyle);
+    }
+
+    #cleanupRenderer() {
+        this.#unsetErrorHandleId();
+        this.#unsetReadyHandleId();
+        stopRenderer(this.#renderer);
     }
 
     /** @param {import('./renderer.js').Renderer} renderer */
-    _embedRenderer(renderer, fileInfo) {
-        stopRenderer(this._renderer);
-        stopRenderer(this._loadingRenderer);
-        this._loadingRenderer = renderer;
+    #loadRenderer(renderer, fileInfo) {
+        this.#cleanupRenderer();
+        this.#renderer = renderer;
 
         const title = fileInfo?.get_display_name() ??
             this._file.get_basename() ??
             this._file.get_uri();
         this.set_title(title);
 
+        this.#setupErrorHandling(fileInfo);
+
         if (isRendererReady(renderer)) {
-            this._setRenderer();
+            this.#embedRenderer();
         } else {
             this._startDelayedSpinner();
-            const rendererReadyId = renderer.connect_object(
+            this.#readyHandleId = renderer.connect_object(
                 'ready',
-                () => {
-                    renderer.disconnect(rendererReadyId);
-                    if (isRendererReady(renderer) && this._loadingRenderer === renderer)
-                        this._setRenderer();
-                },
+                () => this.#embedRenderer(),
                 this, GObject.ConnectFlags.DEFAULT
             );
         }
@@ -304,14 +333,8 @@ export class MainWindow extends Adw.ApplicationWindow {
         const renderer = content_type
             ? new (MimeHandler.getKlass(content_type))(this._file, fileInfo)
             : new FallbackRenderer(this._file, fileInfo);
-        this._embedRenderer(renderer, fileInfo);
+        this.#loadRenderer(renderer, fileInfo);
         this._fileIsFolder = fileInfo.get_file_type() === Gio.FileType.DIRECTORY;
-
-        renderer.connect_object(
-            'error',
-            (renderer, err) => this._reportError(err, fileInfo, renderer),
-            this, GObject.ConnectFlags.DEFAULT
-        );
     }
 
     #openFile() {
