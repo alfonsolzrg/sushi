@@ -189,6 +189,7 @@ export class Application extends Adw.Application {
             this._mainWindow.file = file;
         } else {
             this._mainWindow.present();
+            this._mainWindow.setRecentlyReceivedFocus();
             this._mainWindow.file = file;
         }
     }

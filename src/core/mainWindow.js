@@ -55,6 +55,7 @@ export class MainWindow extends Adw.ApplicationWindow {
     #requestedDefaultWidth;
     #requestedDefaultHeight;
     #scaledByUser = false;
+    #recentlyReceivedFocus = false;
 
     constructor(application) {
         super({
@@ -100,6 +101,10 @@ export class MainWindow extends Adw.ApplicationWindow {
     set file(newFile) {
         this._file = newFile;
         this._createRenderer();
+    }
+
+    setRecentlyReceivedFocus() {
+        this.#recentlyReceivedFocus = true;
     }
 
     presentWhenReady() {
@@ -256,7 +261,14 @@ export class MainWindow extends Adw.ApplicationWindow {
             height_animation.play();
         } else {
             this.set_default_size(this.#requestedDefaultWidth, this.#requestedDefaultHeight);
+            // When Sushi re-gains focus, window size changes are
+            // sometimes not applied until the user hovers the window.
+            // Setting the size again after a short delay fixes that.
+            if (this.#recentlyReceivedFocus)
+                setTimeout(() => this.set_default_size(this.#requestedDefaultWidth, this.#requestedDefaultHeight), 50);
         }
+
+        this.#recentlyReceivedFocus = false;
     }
 
     _createRenderer() {
