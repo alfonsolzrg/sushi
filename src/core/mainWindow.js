@@ -20,11 +20,15 @@ import {METADATA_KEY_CUSTOM_ICON, METADATA_KEY_CUSTOM_ICON_NAME} from '../util/c
 import {getRendererToolbar, isRendererReady, stopRenderer, getRendererSize, isRendererStopped} from './renderer.js';
 import {setupActions} from '../util/action.js';
 import {isCancelledError} from '../util/error.js';
+import {SourceId} from '../util/source.js';
 
 Gio._promisify(Gtk.FileLauncher.prototype, 'launch', 'launch_finish');
 
-const WINDOW_MAX_PERCENT_H = 0.5;
+const MIN_WIDTH = 340;
+const MIN_HEIGHT = 294;
 const WINDOW_MAX_PERCENT_W = 0.5;
+const WINDOW_MAX_PERCENT_H = 0.5;
+const ACCEPTABLE_USER_ACTION_DELAY_IN_MS = 200;
 
 export class MainWindow extends Adw.ApplicationWindow {
     static {
@@ -48,15 +52,21 @@ export class MainWindow extends Adw.ApplicationWindow {
     #renderer = null;
     #errorHandleId = 0;
     #readyHandleId = 0;
+    #requestedDefaultWidth = MIN_WIDTH;
+    #requestedDefaultHeight = MIN_HEIGHT;
+    #scaledByUser = false;
+    #spinnerDelayId = new SourceId();
+    #presentTimeoutId = new SourceId();
+    #retrySetDefaultSizeTimeoutId = new SourceId();
+    #recentlyReceivedFocus = false;
 
     constructor(application) {
-        const min_width = 340;
-        const min_height = 294;
-
         super({
             application,
-            height_request: min_height,
-            width_request: min_width,
+            widthRequest: MIN_WIDTH,
+            heightRequest: MIN_HEIGHT,
+            defaultWidth: MIN_WIDTH,
+            defaultHeight: MIN_HEIGHT,
         });
 
         setupActions(this, 'win', [
@@ -64,28 +74,25 @@ export class MainWindow extends Adw.ApplicationWindow {
             ['open-file', () => this.#openFile()],
         ]);
 
-        this._spinnerDelayId = 0;
         this._fileQueryCancellable = null;
         this._file = null;
         this._fileIsFolder = false;
 
         this._animating = 0;
-        this._skip_next_size_adjustment = false;
-        this._scaled_by_user = false;
-
-        this._lastWindowWidth = min_width;
-        this._lastWindowHeight = min_height;
-        this.set_default_size(min_width, min_height);
 
         this._hoverManager = new HoverManager(this._toolbar_view, this._titlebar);
 
-        this._checkScaledByUser = this._checkScaledByUser.bind(this);
-        this.connect('notify::default-width', this._checkScaledByUser);
+        this.connect('notify::default-width', this.#checkScaledByUser);
+        this.connect('notify::default-height', this.#checkScaledByUser);
+        this.connect('notify::is-active', this.#onIsActiveChanged);
     }
 
     vfunc_close_request() {
         this.#cleanupRenderer();
-        this.#stopDelayedSpinner();
+        this.#spinnerDelayId.remove();
+        this.#presentTimeoutId.remove();
+        this.#retrySetDefaultSizeTimeoutId.remove();
+        this._hoverManager.cleanup();
 
         return super.vfunc_close_request();
     }
@@ -98,6 +105,30 @@ export class MainWindow extends Adw.ApplicationWindow {
         this._file = newFile;
         this._createRenderer();
     }
+
+    presentWhenReady() {
+        if (!this.visible) {
+            // Window is shown for the first time
+            this.#presentWhenReady();
+        } else {
+            this.#recentlyReceivedFocus = true;
+            this.present();
+        }
+    }
+
+    #presentWhenReady() {
+        if (!this.#presentTimeoutId.added) {
+            this.#presentTimeoutId.timeoutAddOnce(
+                GLib.G_PRIORITY_HIGH,
+                ACCEPTABLE_USER_ACTION_DELAY_IN_MS,
+                () => this.present());
+        }
+    }
+
+    #onIsActiveChanged = () => {
+        if (this.isActive)
+            this.#presentTimeoutId.remove();
+    };
 
     #unsetErrorHandleId() {
         if (this.#errorHandleId !== 0) {
@@ -168,59 +199,72 @@ export class MainWindow extends Adw.ApplicationWindow {
     }
 
     _resizeWindow() {
-        if (this._scaled_by_user)
+        if (this.#scaledByUser)
             return;
 
         const maxSize = this._getMaxSize();
         const contentSize = getRendererSize(this.#renderer, maxSize);
         const naturalTitlebarSize = this._titlebar.get_preferred_size()[1];
         const width = Math.min(contentSize[0], maxSize[0]);
-        const height = Math.min(contentSize[1] + naturalTitlebarSize.height, maxSize[1]);
+        const height = Math.min(contentSize[1], maxSize[1]) + naturalTitlebarSize.height;
 
-        GObject.signal_handlers_block_by_func(this, this._checkScaledByUser);
         this.#setDefaultSize(width, height);
-        GObject.signal_handlers_unblock_by_func(this, this._checkScaledByUser);
     }
 
-    _checkScaledByUser() {
-        if (this._skip_next_size_adjustment) {
-            this._skip_next_size_adjustment = false;
-        } else if (this._animating === 0) {
+    #checkScaledByUser = () => {
+        const sizeMatchesRequested =
+            this.defaultWidth === this.#requestedDefaultWidth &&
+            this.defaultHeight === this.#requestedDefaultHeight;
+        if (!sizeMatchesRequested && this._animating === 0) {
             console.debug('Window scaled by user, keeping size');
-            this._scaled_by_user = true;
+            this.#scaledByUser = true;
         }
-    }
+    };
 
     _animationDone() {
         this._animating -= 1;
-        // last size update arrives after animation is done
-        this._skip_next_size_adjustment = true;
     }
 
+    /** @param {number} width
+     *  @param {number} height */
     #setDefaultSize(width, height) {
-        if ((width > 0 && width !== this._lastWindowWidth) ||
-            (height > 0 && height !== this._lastWindowHeight)) {
-            if (!this.get_settings().gtk_interface_reduced_motion && this._lastWindowWidth !== 0) {
-                const width_target = Adw.PropertyAnimationTarget.new(this, 'default-width');
-                const height_target = Adw.PropertyAnimationTarget.new(this, 'default-height');
-                const width_animation = Adw.TimedAnimation.new(
-                    this, this._lastWindowWidth, width, 150, width_target);
-                const height_animation = Adw.TimedAnimation.new(
-                    this, this._lastWindowHeight, height, 150, height_target);
-                this._animating += 2;
-                [width_animation, height_animation].map(animation => animation.connect_object(
-                    'done',
-                    () => this._animationDone(),
-                    this, GObject.ConnectFlags.DEFAULT
-                ));
-                width_animation.play();
-                height_animation.play();
-            } else {
-                this.set_default_size(width, height);
+        if ((width === 0 || width === this.#requestedDefaultWidth) &&
+            (height === 0 || height === this.#requestedDefaultHeight))
+            return;
+
+        this.#requestedDefaultWidth = Math.max(width, MIN_WIDTH);
+        this.#requestedDefaultHeight = Math.max(height, MIN_HEIGHT);
+
+        if (!this.get_settings().gtk_interface_reduced_motion) {
+            const width_target = Adw.PropertyAnimationTarget.new(this, 'default-width');
+            const height_target = Adw.PropertyAnimationTarget.new(this, 'default-height');
+            const width_animation = Adw.TimedAnimation.new(
+                this, this.defaultWidth, this.#requestedDefaultWidth, 150, width_target);
+            const height_animation = Adw.TimedAnimation.new(
+                this, this.defaultHeight, this.#requestedDefaultHeight, 150, height_target);
+            this._animating += 2;
+            [width_animation, height_animation].map(animation => animation.connect_object(
+                'done',
+                () => this._animationDone(),
+                this, GObject.ConnectFlags.DEFAULT
+            ));
+            width_animation.play();
+            height_animation.play();
+        } else {
+            this.set_default_size(this.#requestedDefaultWidth, this.#requestedDefaultHeight);
+            this.#retrySetDefaultSizeTimeoutId.remove();
+            // When Sushi re-gains focus, window size changes are
+            // sometimes not applied until the user hovers the window.
+            // Setting the size again after a short delay fixes that.
+            if (this.#recentlyReceivedFocus) {
+                this.#retrySetDefaultSizeTimeoutId.timeoutAddOnce(
+                    GLib.G_PRIORITY_DEFAULT,
+                    50,
+                    () => this.set_default_size(this.#requestedDefaultWidth, this.#requestedDefaultHeight));
             }
-            this._lastWindowWidth = width;
-            this._lastWindowHeight = height;
         }
+
+        this.#recentlyReceivedFocus = false;
     }
 
     _createRenderer() {
@@ -257,29 +301,17 @@ export class MainWindow extends Adw.ApplicationWindow {
     }
 
     _startDelayedSpinner() {
-        if (this._spinnerDelayId)
+        if (this.#spinnerDelayId.added)
             return;
-        this._spinnerDelayId = GLib.timeout_add(
+        this.#spinnerDelayId.timeoutAddOnce(
             GLib.PRIORITY_DEFAULT_IDLE,
-            200,
-            () => {
-                this.#setDisplayedWidget(this._spinner);
-                this._spinnerDelayId = 0;
-                return GLib.SOURCE_REMOVE;
-            }
-        );
-    }
-
-    #stopDelayedSpinner() {
-        if (this._spinnerDelayId) {
-            GLib.Source.remove(this._spinnerDelayId);
-            this._spinnerDelayId = 0;
-        }
+            ACCEPTABLE_USER_ACTION_DELAY_IN_MS,
+            () => this.#setDisplayedWidget(this._spinner));
     }
 
     #embedRenderer() {
         this.#unsetReadyHandleId();
-        this.#stopDelayedSpinner();
+        this.#spinnerDelayId.remove();
 
         const toolbar = getRendererToolbar(this.#renderer);
         let stackWidget = this.#renderer;
@@ -293,6 +325,7 @@ export class MainWindow extends Adw.ApplicationWindow {
         this._resizeWindow();
         this.queue_resize();
         this._toolbar_view.set_top_bar_style(this.#renderer.topBarStyle);
+        this.present();
     }
 
     #cleanupRenderer() {
