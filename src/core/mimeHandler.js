@@ -8,6 +8,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import {resolveRelativePath} from './renderer.js';
+import {isGLibError} from '../util/error.js';
 import {FallbackRenderer} from '../viewers/fallback.js';
 import {SYSTEM_PLUGIN_DIRECTORY} from '../config.js';
 
@@ -43,7 +44,7 @@ const enumerateRenderers = uri => {
             .filter(fileInfo => fileInfo.get_name().endsWith('.js'))
         .map(fileInfo => [file.get_child(fileInfo.get_name()).get_uri()]);
     } catch (error) {
-        if (error instanceof GLib.Error && error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
+        if (isGLibError(error, Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
             return [];
         else
             throw error;
