@@ -7,16 +7,16 @@
 import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
 import GioUnix from 'gi://GioUnix';
+import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import PapersDocument from 'gi://PapersDocument';
 import PapersView from 'gi://PapersView';
-import Sushi from 'gi://Sushi';
 // eslint-disable-next-line no-restricted-properties
 const Format = imports.format;
 
 import {Renderer} from '../core/renderer.js';
 
-import * as Libreoffice from './libreoffice.js';
+let papersInitialized = false;
 
 export const Klass = class PdfRenderer extends Adw.Bin {
     static {
@@ -31,25 +31,20 @@ export const Klass = class PdfRenderer extends Adw.Bin {
     }
 
     constructor(file, fileInfo, constructProperties = {}) {
+        if (!papersInitialized) {
+            PapersDocument.init();
+            papersInitialized = true;
+        }
         GObject.type_ensure(PapersView.View);
 
         super(constructProperties);
 
-        if (papersTypes.includes(fileInfo.get_content_type())) {
+        if (mimeTypes.includes(fileInfo.get_content_type()))
             this._loadFile(file);
-        } else {
-            Sushi.convert_libreoffice(file, this.cancellable, (o, res) => {
-                let convertedFile;
-                try {
-                    convertedFile = Sushi.convert_libreoffice_finish(res);
-                } catch (e) {
-                    this.emit('error', e);
-                    return;
-                }
-
-                this._loadFile(convertedFile);
-            });
-        }
+        else if (Klass.convertLibreoffice)
+            Klass.convertLibreoffice(this, file);
+        else
+            this.emit('error', new GLib.Error('Unhandled document type'));
 
         this._defineActions();
 
@@ -136,9 +131,10 @@ export const Klass = class PdfRenderer extends Adw.Bin {
     }
 };
 
-PapersDocument.init();
-const appInfo = GioUnix.DesktopAppInfo.new('org.gnome.Papers.desktop');
-const papersTypes = appInfo.get_supported_types();
-export const mimeTypes = Libreoffice.isAvailable()
-    ? papersTypes
-    : [...papersTypes, ...Libreoffice.officeTypes];
+const getPaperTypes = () => {
+    const appInfo = GioUnix.DesktopAppInfo.new('org.gnome.Papers.desktop');
+    // Papers might not be installed, fallback to only PDF
+    return appInfo?.get_supported_types() ?? ['application/pdf'];
+};
+
+export const mimeTypes = getPaperTypes();
