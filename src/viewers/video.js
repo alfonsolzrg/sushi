@@ -36,6 +36,9 @@ export const Klass = class VideoRenderer extends Adw.Bin {
         return this._stream ?? null;
     }
 
+    #errorHandleId = 0;
+    #prepareHandleId = 0;
+
     constructor(file, _fileInfo, constructProperties = {}) {
         super(constructProperties);
 
@@ -48,20 +51,34 @@ export const Klass = class VideoRenderer extends Adw.Bin {
         this._stream.play();
         this.notify('stream');
 
-        const preparedId = this._stream.connect('notify::prepared', () => {
-            this._stream.disconnect(preparedId);
+        this.#prepareHandleId = this._stream.connect('notify::prepared', () => {
+            this.#unsetPrepareHandleId();
             this.markReady();
         });
+        this.#errorHandleId = this._stream.connect(
+            'notify::error', mediaFile => {
+                if (mediaFile.error)
+                    this.emit('error', mediaFile.error);
+            });
 
         this.markInitialized();
     }
 
     stop() {
+        this.#unsetPrepareHandleId();
+        this._stream.disconnect(this.#errorHandleId);
         this._stream.clear();
     }
 
     get toolbar() {
         return this._mediaControls;
+    }
+
+    #unsetPrepareHandleId() {
+        if (this.#prepareHandleId !== 0) {
+            this._stream.disconnect(this.#prepareHandleId);
+            this.#prepareHandleId = 0;
+        }
     }
 
     _togglePlay() {
