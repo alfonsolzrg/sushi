@@ -45,6 +45,7 @@ export const Klass = _isAvailable() ? class HTMLRenderer extends Gtk.Box {
         super(constructProperties);
 
         this._webView.connect('create', this._onCreate.bind(this));
+        this._webView.connect('decide-policy', this._decidePolicy.bind(this));
 
         this._onUserMessageReceived = this._onUserMessageReceived.bind(this);
 
@@ -56,7 +57,9 @@ export const Klass = _isAvailable() ? class HTMLRenderer extends Gtk.Box {
         if (pkg.name.endsWith('Devel'))
             this._enableDeveloperExtras();
 
-        this._webView.load_uri(file.get_uri());
+
+        this._uri = file.get_uri();
+        this._webView.load_uri(this._uri);
         this._webView.connect('load-failed', (view, loadEvent, uri, error) => {
             this.emit('error', error);
         });
@@ -99,6 +102,25 @@ export const Klass = _isAvailable() ? class HTMLRenderer extends Gtk.Box {
         return false; /* propagate the event further */
     }
 
+    /** @param {WebKit.WebView} _webView
+     *  @param {WebKit.PolicyDecision} decision
+     *  @param {WebKit.PolicyDecisionType} decision
+     *  @returns {boolean} */
+    _decidePolicy(_webView, decision, decisionType) {
+        if (decisionType === WebKit.PolicyDecisionType.NAVIGATION_ACTION) {
+            const navigationAction = decision.get_navigation_action();
+            const uri = navigationAction.get_request().get_uri();
+            if (navigationAction.get_target_frame()?.is_main_frame() &&
+                getUriWithoutAnchor(uri) !== this._uri
+            ) {
+                this._launchUri(uri);
+                decision.ignore();
+                return true;
+            }
+        }
+        return false; /* propagate the event further */
+    }
+
     _enableDeveloperExtras() {
         const settings = this._webView.get_settings();
         settings.set_enable_developer_extras(true);
@@ -117,7 +139,9 @@ export const Klass = _isAvailable() ? class HTMLRenderer extends Gtk.Box {
     async _tryLaunchUri(uri) {
         const parent = this.get_root();
         const isFile = GLib.Uri.parse_scheme(uri).toLowerCase() === 'file';
-        if (isFile) {
+        if (uri === 'about:blank') {
+            // ignore
+        } else if (isFile) {
             const file = Gio.File.new_for_uri(uri);
             await Gtk.FileLauncher.new(file).launch(parent, this.cancellable);
         } else {
@@ -176,4 +200,12 @@ const ALLOWED_STOCK_ACTIONS = _isAvailable() ? new Set([
 const isAllowedStockAction = item => {
     const action = item.get_stock_action();
     return ALLOWED_STOCK_ACTIONS.has(action);
+};
+
+/** @param {string} uri
+ *  @returns {string} */
+const getUriWithoutAnchor = uri => {
+    const flags = GLib.UriFlags.ENCODED;
+    const [ok, scheme, userinfo, host, port, path, query] = GLib.Uri.split(uri, flags);
+    return ok ? GLib.Uri.join(flags, scheme, userinfo, host, port, path, query, null) : uri;
 };
