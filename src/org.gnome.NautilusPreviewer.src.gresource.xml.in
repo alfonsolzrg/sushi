@@ -6,9 +6,9 @@
     <file>core/application.js</file>
     <file>core/main.js</file>
     <file>core/mainWindow.js</file>
-    <file>core/mimeHandler.js</file>
     <file>core/pluginApi.js</file>
     <file>core/renderer.js</file>
+    <file>core/rendererSelector.js</file>
     <file>util/action.js</file>
     <file>util/customIcon.js</file>
     <file>util/development.js</file>
@@ -16,7 +16,6 @@
     <file>util/hoverManager.js</file>
     <file>util/overlayWrapper.js</file>
     <file>util/source.js</file>
-    <file>util/totemMimeTypes.js</file>
     <file>util/webProcessExtensions.js</file>
     <file>viewers/audio.js</file>
     <file>viewers/error.js</file>
