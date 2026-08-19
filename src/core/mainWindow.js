@@ -51,6 +51,7 @@ export class MainWindow extends Adw.ApplicationWindow {
 
     #renderer = null;
     #errorHandleId = 0;
+    #surfaceScaleNotifyHandleId = 0;
     #readyHandleId = 0;
     #requestedDefaultWidth = MIN_WIDTH;
     #requestedDefaultHeight = MIN_HEIGHT;
@@ -85,6 +86,8 @@ export class MainWindow extends Adw.ApplicationWindow {
         this.connect('notify::default-width', this.#checkScaledByUser);
         this.connect('notify::default-height', this.#checkScaledByUser);
         this.connect('notify::is-active', this.#onIsActiveChanged);
+        this.connect('realize', this.#onRealize);
+        this.connect('unrealize', this.#onUnrealize);
     }
 
     vfunc_close_request() {
@@ -154,6 +157,29 @@ export class MainWindow extends Adw.ApplicationWindow {
         }
     }
 
+    #onRealize = () => {
+        const surface = this.get_native()?.get_surface();
+        if (surface != null) {
+            this.#surfaceScaleNotifyHandleId = surface.connect_object(
+                'notify::scale',
+                this.#onSurfaceScaleChanged,
+                this, GObject.ConnectFlags.DEFAULT);
+        }
+    };
+
+    #onUnrealize = () => {
+        const surface = this.get_native()?.get_surface();
+        if (this.#surfaceScaleNotifyHandleId !== 0) {
+            surface?.disconnect(this.#surfaceScaleNotifyHandleId);
+            this.#surfaceScaleNotifyHandleId = 0;
+        }
+    };
+
+    #onSurfaceScaleChanged = () => {
+        this.#renderer?.queue_resize();
+        this._resizeWindow();
+    };
+
     _getDecorationLayout() {
         const layout_groups = Gtk.Settings.get_default().gtk_decoration_layout.split(':');
         const has_close = layout_groups.map(group => group.split(',').includes('close'));
@@ -205,8 +231,8 @@ export class MainWindow extends Adw.ApplicationWindow {
         const maxSize = this._getMaxSize();
         const contentSize = getRendererSize(this.#renderer, maxSize);
         const naturalTitlebarSize = this._titlebar.get_preferred_size()[1];
-        const width = Math.min(contentSize[0], maxSize[0]);
-        const height = Math.min(contentSize[1], maxSize[1]) + naturalTitlebarSize.height;
+        const width = Math.round(Math.min(contentSize[0], maxSize[0]));
+        const height = Math.round(Math.min(contentSize[1], maxSize[1]) + naturalTitlebarSize.height);
 
         this.#setDefaultSize(width, height);
     }

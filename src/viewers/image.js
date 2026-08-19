@@ -32,6 +32,8 @@ export const Klass = class ImageRenderer extends Gtk.Picture {
         super({
             ...constructProperties,
             content_fit: Gtk.ContentFit.SCALE_DOWN,
+            halign: Gtk.Align.CENTER,
+            valign: Gtk.Align.CENTER,
         });
 
         this._loadFile(file)
@@ -77,7 +79,11 @@ export const Klass = class ImageRenderer extends Gtk.Picture {
     }
 
     get customSize() {
-        return [this._imageWidth, this._imageHeight];
+        const scaleFactor = this._getFractionalScaleFactor();
+        return [
+            (this._texture?.get_width() ?? this._imageWidth) / scaleFactor,
+            (this._texture?.get_height() ?? this._imageHeight) / scaleFactor,
+        ];
     }
 
     get resizePolicy() {
