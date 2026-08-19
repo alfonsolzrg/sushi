@@ -19,6 +19,7 @@ import * as MimeHandler from './mimeHandler.js';
 import {METADATA_KEY_CUSTOM_ICON, METADATA_KEY_CUSTOM_ICON_NAME} from '../util/customIcon.js';
 import {getRendererToolbar, isRendererReady, stopRenderer, getRendererSize, isRendererStopped} from './renderer.js';
 import {setupActions} from '../util/action.js';
+import {Connection} from '../util/connection.js';
 import {isCancelledError} from '../util/error.js';
 import {SourceId} from '../util/source.js';
 
@@ -50,8 +51,8 @@ export class MainWindow extends Adw.ApplicationWindow {
     }
 
     #renderer = null;
-    #errorHandleId = 0;
-    #readyHandleId = 0;
+    #errorHandleId = new Connection();
+    #readyHandleId = new Connection();
     #requestedDefaultWidth = MIN_WIDTH;
     #requestedDefaultHeight = MIN_HEIGHT;
     #scaledByUser = false;
@@ -93,6 +94,7 @@ export class MainWindow extends Adw.ApplicationWindow {
         this.#presentTimeoutId.remove();
         this.#retrySetDefaultSizeTimeoutId.remove();
         this._hoverManager.cleanup();
+        this._fileQueryCancellable?.cancel();
 
         return super.vfunc_close_request();
     }
@@ -107,17 +109,11 @@ export class MainWindow extends Adw.ApplicationWindow {
     }
 
     presentWhenReady() {
-        if (!this.visible) {
-            // Window is shown for the first time
-            this.#presentWhenReady();
-        } else {
+        if (this.visible) {
             this.#recentlyReceivedFocus = true;
             this.present();
-        }
-    }
-
-    #presentWhenReady() {
-        if (!this.#presentTimeoutId.added) {
+        } else if (!this.#presentTimeoutId.added) {
+            // Window is shown for the first time
             this.#presentTimeoutId.timeoutAddOnce(
                 GLib.G_PRIORITY_HIGH,
                 ACCEPTABLE_USER_ACTION_DELAY_IN_MS,
@@ -130,26 +126,12 @@ export class MainWindow extends Adw.ApplicationWindow {
             this.#presentTimeoutId.remove();
     };
 
-    #unsetErrorHandleId() {
-        if (this.#errorHandleId !== 0) {
-            this.#renderer.disconnect(this.#errorHandleId);
-            this.#errorHandleId = 0;
-        }
-    }
-
-    #unsetReadyHandleId() {
-        if (this.#readyHandleId !== 0) {
-            this.#renderer.disconnect(this.#readyHandleId);
-            this.#readyHandleId = 0;
-        }
-    }
-
     #setupErrorHandling(fileInfo) {
         if (!(this.#renderer instanceof ErrorRenderer)) {
-            this.#errorHandleId = this.#renderer.connect_object(
+            this.#errorHandleId.connect(
+                this.#renderer,
                 'error',
-                (renderer, err) => this._reportError(err, fileInfo, renderer),
-                this, GObject.ConnectFlags.DEFAULT
+                (renderer, err) => this._reportError(err, fileInfo, renderer)
             );
         }
     }
@@ -171,7 +153,7 @@ export class MainWindow extends Adw.ApplicationWindow {
      *  @param {Gio.FileInfo|undefined} fileInfo
      *  @param {import('./renderer.js').Renderer|undefined} renderer */
     _reportError(error, fileInfo, renderer) {
-        this.#unsetErrorHandleId();
+        this.#errorHandleId.disconnect();
         if (isCancelledError(error))
             return;
         if (renderer && isRendererStopped(renderer)) {
@@ -283,6 +265,7 @@ export class MainWindow extends Adw.ApplicationWindow {
             Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_DEFAULT,
             this._fileQueryCancellable,
             (obj, res) => {
+                this._fileQueryCancellable = null;
                 let fileInfo;
                 try {
                     fileInfo = obj.query_info_finish(res);
@@ -310,7 +293,7 @@ export class MainWindow extends Adw.ApplicationWindow {
     }
 
     #embedRenderer() {
-        this.#unsetReadyHandleId();
+        this.#readyHandleId.disconnect();
         this.#spinnerDelayId.remove();
 
         const toolbar = getRendererToolbar(this.#renderer);
@@ -329,8 +312,8 @@ export class MainWindow extends Adw.ApplicationWindow {
     }
 
     #cleanupRenderer() {
-        this.#unsetErrorHandleId();
-        this.#unsetReadyHandleId();
+        this.#errorHandleId.disconnect();
+        this.#readyHandleId.disconnect();
         stopRenderer(this.#renderer);
     }
 
@@ -350,10 +333,9 @@ export class MainWindow extends Adw.ApplicationWindow {
             this.#embedRenderer();
         } else {
             this._startDelayedSpinner();
-            this.#readyHandleId = renderer.connect_object(
-                'ready',
-                () => this.#embedRenderer(),
-                this, GObject.ConnectFlags.DEFAULT
+            this.#readyHandleId.connect(
+                renderer, 'ready',
+                () => this.#embedRenderer()
             );
         }
     }

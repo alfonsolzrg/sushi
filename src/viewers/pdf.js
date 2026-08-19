@@ -5,7 +5,6 @@
  */
 
 import Adw from 'gi://Adw';
-import Gio from 'gi://Gio';
 import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
@@ -15,6 +14,8 @@ import PapersView from 'gi://PapersView';
 const Format = imports.format;
 
 import {Renderer} from '../core/renderer.js';
+import {setupActions} from '../util/action.js';
+import {Connection} from '../util/connection.js';
 
 let papersInitialized = false;
 
@@ -29,6 +30,9 @@ export const Klass = class PdfRenderer extends Adw.Bin {
             ],
         }, this);
     }
+
+    #loadJobId = new Connection();
+    #pageChangedId = new Connection();
 
     constructor(file, fileInfo, constructProperties = {}) {
         if (!papersInitialized) {
@@ -46,12 +50,16 @@ export const Klass = class PdfRenderer extends Adw.Bin {
         else
             this.emit('error', new GLib.Error('Unhandled document type'));
 
-        this._defineActions();
+        setupActions(this, 'pdf', [
+            ['copy', () => this._view.copy()],
+        ]);
 
         this.markInitialized();
     }
 
     stop() {
+        this.#loadJobId.disconnect();
+        this.#pageChangedId.disconnect();
         this._job?.cancel();
         this._job = null;
     }
@@ -64,16 +72,15 @@ export const Klass = class PdfRenderer extends Adw.Bin {
         this._job = PapersView.JobLoad.new();
         this._job.set_uri(file.get_uri());
 
-        const loadJobID = this._job.connect_object(
-            'finished',
+        this.#loadJobId.connect(
+            this._job, 'finished',
             job => {
+                this.#loadJobId.disconnect();
                 if (this.cancellable.is_cancelled())
                     return;
-                job.disconnect(loadJobID);
                 this._job = null;
                 return this._onLoadJobFinished(job);
-            },
-            this, GObject.ConnectFlags.DEFAULT
+            }
         );
         this._job.scheduler_push_job(PapersView.JobPriority.PRIORITY_NONE);
     }
@@ -91,25 +98,12 @@ export const Klass = class PdfRenderer extends Adw.Bin {
 
         this._model.set_document(document);
 
-        this._model.connect_object(
-            'page-changed',
-            () => this._updatePageLabel(this._model),
-            this, GObject.ConnectFlags.DEFAULT
+        this.#pageChangedId.connect(
+            this._model, 'page-changed',
+            () => this._updatePageLabel(this._model)
         );
         this._updatePageLabel(this._model);
         this.markReady();
-    }
-
-    _defineActions() {
-        const application = Gio.Application.get_default();
-        const copyAction = new Gio.SimpleAction({name: 'copy'});
-        copyAction.connect_object(
-            'activate', () => this._view.copy(), this, GObject.ConnectFlags.DEFAULT
-        );
-        application.set_accels_for_action('pdf.copy', ['<control>c']);
-        const actionGroup = new Gio.SimpleActionGroup();
-        actionGroup.add_action(copyAction);
-        this.insert_action_group('pdf', actionGroup);
     }
 
     _goNextPage() {
