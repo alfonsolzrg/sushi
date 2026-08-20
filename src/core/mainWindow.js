@@ -183,6 +183,16 @@ export class MainWindow extends Adw.ApplicationWindow {
         if (this._renderer.fullscreen)
             return;
 
+        if (this._renderer.resizePolicy === ResizePolicy.STATUS_PAGE) {
+            // Status pages (e.g. folders, unsupported files) report a fixed
+            // size that has nothing to do with actual content or available
+            // space. Leave the window as it is instead of forcing it, so
+            // that browsing past one (e.g. a folder row in a tree view)
+            // doesn't cause a jarring, spurious resize away from whatever
+            // size a real, content-sized renderer had it at before.
+            return;
+        }
+
         const contentSize = this._getContentSize()
         const naturalTitlebarSize = this._titlebar.get_preferred_size()[1];
         const windowSize = [ contentSize[0],
